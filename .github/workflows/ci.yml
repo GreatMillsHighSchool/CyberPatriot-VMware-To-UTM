@@ -1,0 +1,12 @@
+name: Swift CI
+on: [push, pull_request, workflow_dispatch]
+jobs:
+  tests:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - run: swift --version
+      - run: swift test
+      - run: brew install qemu
+      - run: bash Tests/integration.sh
+      - run: swift build -c release
