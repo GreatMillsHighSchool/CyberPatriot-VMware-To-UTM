@@ -1,119 +1,159 @@
 import Foundation
 import MigrationCore
-#if canImport(Darwin)
-import Darwin
-#else
-import Glibc
-#endif
 
+let version = "4.0.0"
 let help = """
-vmware-to-utm 3.0.0 — VMware x86_64 Linux migration
+    vmware-to-utm \(version) — import a powered-off x86_64 Linux VM into UTM
 
-  vmware-to-utm doctor
-  vmware-to-utm inspect SOURCE [--json] [options]
-  vmware-to-utm migrate SOURCE [options]
-  vmware-to-utm install-integration finder
+      vmware-to-utm doctor
+      vmware-to-utm inspect SOURCE [options]
+      vmware-to-utm migrate SOURCE [options]
 
-SOURCE is a folder containing one VMX, or a specific .vmx file.
-Options:
-  --dry-run           Print the plan; no files or VMs created
-  --convert-only      Convert and verify, without provisioning UTM
-  --output PATH       New output directory (default: sibling NAME-UTM)
-  --name NAME         Override UTM name
-  --memory MIB        Override RAM
-  --cores N           Override CPU count
-  --firmware bios|efi Override firmware
-  --interface ide|scsi|nvme|virtio  Override all disk interfaces
-  --no-network        Do not attach networking
-  --start             Request startup after provisioning (not boot proof)
-  --json              Machine-readable plan/report on stdout
-  --help              Show help
-"""
-struct CLIOptions {
-    var source: String?; var output: String?; var overrides = Overrides()
-    var dry = false, convertOnly = false, network = true, start = false, json = false
-    init(_ args: [String]) throws {
-        var i = 0
-        while i < args.count {
-            let arg = args[i]; i += 1
-            func value() throws -> String { guard i < args.count, !args[i].hasPrefix("--") else { throw MigrationError("Missing value for \(arg)") }; defer { i += 1 }; return args[i] }
+    SOURCE is a .vmx file or a folder containing one .vmx file.
+
+    Import settings (RAM and CPU defaults replace the VMware values):
+      --name NAME          Override the VM name
+      --memory MIB         RAM in MiB (default \(Overrides().memory))
+      --cores N            CPU cores (default \(Overrides().cores))
+      --display MODEL      virtio-vga-gl (GPU accelerated, default) or vga
+      --firmware MODE      bios or efi (default from VMX, otherwise bios)
+      --interface TYPE     Set all disks to ide, scsi, nvme or virtio
+      --no-network         Disable the isolated shared network
+      --json               Print the plan or migration report as JSON
+
+    Migration only:
+      --dry-run            Show the plan without creating files or VMs
+      --convert-only       Convert and verify disks without contacting UTM
+      --output PATH        New directory (default sibling <vmx-name>-UTM)
+      --start              Start the VM after verifying its imported disks
+    """
+
+struct Options {
+    let source: URL
+    var output: URL?
+    var settings = Overrides()
+    var dryRun = false
+    var convertOnly = false
+    var network = true
+    var start = false
+    var json = false
+
+    init(_ arguments: ArraySlice<String>, inspecting: Bool) throws {
+        var args = arguments
+        var input: String?
+        while let arg = args.popFirst() {
+            func value() throws -> String {
+                guard let next = args.popFirst(), !next.hasPrefix("--") else {
+                    throw MigrationError("Missing value for \(arg)")
+                }
+                return next
+            }
+            func number() throws -> Int {
+                guard let n = Int(try value()) else { throw MigrationError("Expected an integer for \(arg)") }
+                return n
+            }
             switch arg {
-            case "--output": output = try value()
-            case "--name": overrides.name = try value()
-            case "--memory": guard let n = Int(try value()) else { throw MigrationError("Invalid memory") }; overrides.memory = n
-            case "--cores": guard let n = Int(try value()) else { throw MigrationError("Invalid cores") }; overrides.cores = n
-            case "--firmware": guard let f = Firmware(rawValue: try value()) else { throw MigrationError("Expected bios or efi") }; overrides.firmware = f
-            case "--interface": guard let f = DiskInterface(rawValue: try value()) else { throw MigrationError("Unsupported interface") }; overrides.diskInterface = f
-            case "--dry-run": dry = true
-            case "--convert-only": convertOnly = true
+            case "--name": settings.name = try value()
+            case "--memory": settings.memory = try number()
+            case "--cores": settings.cores = try number()
+            case "--display":
+                switch try value().lowercased() {
+                case Display.accelerated.rawValue: settings.display = .accelerated
+                case "vga": settings.display = .vga
+                default: throw MigrationError("Expected virtio-vga-gl or vga for --display")
+                }
+            case "--firmware":
+                guard let firmware = Firmware(rawValue: try value()) else {
+                    throw MigrationError("Expected bios or efi")
+                }
+                settings.firmware = firmware
+            case "--interface":
+                guard let interface = DiskInterface(rawValue: try value()) else {
+                    throw MigrationError("Unsupported disk interface")
+                }
+                settings.diskInterface = interface
             case "--no-network": network = false
-            case "--start": start = true
             case "--json": json = true
-            default: guard !arg.hasPrefix("-"), source == nil else { throw MigrationError("Unexpected argument: \(arg)") }; source = arg
+            case "--output" where !inspecting: output = URL(fileURLWithPath: try value())
+            case "--dry-run" where !inspecting: dryRun = true
+            case "--convert-only" where !inspecting: convertOnly = true
+            case "--start" where !inspecting: start = true
+            default:
+                guard !arg.hasPrefix("-"), input == nil else {
+                    throw MigrationError("Unexpected argument: \(arg)")
+                }
+                input = arg
             }
         }
-        if start && (convertOnly || dry) { throw MigrationError("--start is incompatible with --convert-only or --dry-run") }
+        guard let input else { throw MigrationError("Specify a VMware folder or VMX file") }
+        source = URL(fileURLWithPath: input)
+        if start && (convertOnly || dryRun) {
+            throw MigrationError("--start is incompatible with --convert-only or --dry-run")
+        }
     }
 }
-func printJSON<T: Encodable>(_ object: T) throws { print(String(decoding: try Migration.json(object), as: UTF8.self)) }
-func printPlan(_ p: Plan, network: Bool) {
-    print("\(p.name) | \(p.guest) | x86_64 / Q35 / QEMU\nRAM: \(p.memory) MiB | CPU: \(p.cores) | Firmware: \(p.firmware.rawValue)\nNetwork: \(network ? "shared NAT, isolated from host" : "disabled")")
-    for d in p.disks { print("\(d.slot) → \(d.interface.rawValue): \(d.path)") }
-    for w in p.warnings { print("Note: \(w)") }
+
+func printJSON(_ object: some Encodable) throws {
+    print(String(decoding: try Migration.json(object), as: UTF8.self))
 }
-func finderIntegration() throws {
-    #if os(macOS)
-    let installed = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin/vmware-to-utm")
-    guard FileManager.default.isExecutableFile(atPath: installed.path) else { throw MigrationError("Run ./install.sh first; Finder uses ~/.local/bin/vmware-to-utm") }
-    let folder = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/VMwareToUTM")
-    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-    let script = """
-    export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
-    for source in "$@"; do
-      logdir="$HOME/Library/Logs/VMwareToUTM"
-      mkdir -p "$logdir" || exit 1
-      logfile=$(/usr/bin/mktemp "$logdir/migration.XXXXXXXX") || exit 1
-      if "$HOME/.local/bin/vmware-to-utm" migrate "$source" >"$logfile" 2>&1; then
-        /usr/bin/osascript -e 'display notification "Virtual machine created. Check UTM and the migration report." with title "VMware to UTM"' || true
-      else
-        /usr/bin/open -a TextEdit "$logfile"
-        exit 1
-      fi
-    done
-    """
-    let target = folder.appendingPathComponent("Finder-Shell-Action.txt")
-    try script.write(to: target, atomically: true, encoding: .utf8)
-    print("Finder action prepared at \(target.path).\nIn Automator: New Quick Action → receives files or folders in Finder → Run Shell Script → /bin/zsh → Pass input as arguments. Paste the prepared script and save as Convert VMware to UTM.")
-    _ = try ProcessRunner.run(URL(fileURLWithPath: "/usr/bin/open"), ["-a", "TextEdit", target.path])
-    _ = try ProcessRunner.run(URL(fileURLWithPath: "/usr/bin/open"), ["-a", "Automator"])
-    #else
-    throw MigrationError("Finder integration requires macOS")
-    #endif
+
+func printPlan(_ plan: Plan, network: Bool) {
+    print("\(plan.name) | \(plan.guest) | x86_64 / Q35 / QEMU")
+    print(
+        "RAM: \(plan.memory) MiB | CPU: \(plan.cores) | Display: \(plan.display.rawValue) | Firmware: \(plan.firmware.rawValue)"
+    )
+    print("Network: \(network ? "shared NAT, isolated from host" : "disabled")")
+    for disk in plan.disks { print("\(disk.slot) → \(disk.interface.rawValue): \(disk.path)") }
+    for warning in plan.warnings { print("Note: \(warning)") }
 }
+
 func runCLI() throws {
-    let args = Array(CommandLine.arguments.dropFirst())
-    guard let command = args.first, command != "--help", command != "help" else { print(help); return }
-    if command == "--version" { print("3.0.0"); return }
-    if args.contains("--help") { print(help); return }
+    let args = CommandLine.arguments.dropFirst()
+    guard let command = args.first, command != "help", !args.contains("--help") else {
+        print(help)
+        return
+    }
     switch command {
+    case "--version": print(version)
     case "doctor":
         guard args.count == 1 else { throw MigrationError("doctor takes no arguments") }
-        let q = try QEMU.discover(); print(try ProcessRunner.run(q.executable, ["--version"]).stdout)
-        let version = try UTM.version(); print("UTM: \(version)"); try UTM.requireSupportedVersion(version)
-    case "install-integration":
-        guard args == ["install-integration", "finder"] else { throw MigrationError("Expected install-integration finder") }; try finderIntegration()
+        let qemu = try QEMU.discover()
+        print(try ProcessRunner.run(qemu.executable, ["--version"]).stdout)
+        let installed = try UTM.version()
+        print("UTM: \(installed)")
+        try UTM.requireSupportedVersion(installed)
     case "inspect", "migrate":
-        let o = try CLIOptions(Array(args.dropFirst()))
-        guard let source = o.source else { throw MigrationError("Specify a VMware folder or VMX file") }
-        let vmx = try VMware.locate(URL(fileURLWithPath: source))
-        let plan = try VMware.plan(vmx, overrides: o.overrides)
-        if command == "inspect" || o.dry { if o.json { try printJSON(plan) } else { printPlan(plan, network: o.network) }; return }
-        let q = try QEMU.discover()
-        let output = o.output.map { URL(fileURLWithPath: $0) } ?? vmx.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent(vmx.deletingPathExtension().lastPathComponent + "-UTM")
-        if !o.json { printPlan(plan, network: o.network) }
-        let report = try Migration.execute(plan: plan, output: output, qemu: q, convertOnly: o.convertOnly, network: o.network, start: o.start)
-        if o.json { try printJSON(report) } else { print("\nResult: \(report.phase)\nReport: \(output.path)/migration-report.json\nVM ID: \(report.vmID ?? "not provisioned")\nGuest boot verified: no\nVerified QCOW2 copies retained.") }
+        let inspecting = command == "inspect"
+        let options = try Options(args.dropFirst(), inspecting: inspecting)
+        let vmx = try VMware.locate(options.source)
+        let plan = try VMware.plan(vmx, overrides: options.settings)
+        if !options.json { printPlan(plan, network: options.network) }
+        if inspecting || options.dryRun {
+            if options.json { try printJSON(plan) }
+            return
+        }
+        let output =
+            options.output
+            ?? vmx.deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent(vmx.deletingPathExtension().lastPathComponent + "-UTM")
+        let report = try Migration.execute(
+            plan: plan, output: output, qemu: QEMU.discover(), convertOnly: options.convertOnly,
+            network: options.network, start: options.start
+        )
+        if options.json {
+            try printJSON(report)
+        } else {
+            print("Result: \(report.phase)")
+            print("Report: \(output.path)/migration-report.json")
+            if let id = report.vmID { print("VM ID: \(id)") }
+        }
     default: throw MigrationError("Unknown command: \(command). Use --help.")
     }
 }
-do { try runCLI() } catch { Migration.log("Error: \(error.localizedDescription)"); exit(1) }
+
+do {
+    try runCLI()
+} catch {
+    Migration.log("Error: \(error.localizedDescription)")
+    exit(1)
+}

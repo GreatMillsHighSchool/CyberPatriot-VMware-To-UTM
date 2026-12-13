@@ -4,3 +4,8 @@
 *.qcow2
 *.vmdk
 *.utm/
+*.vmx
+*.vmwarevm/
+*.nvram
+*.vmss
+*-UTM/

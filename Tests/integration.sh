@@ -20,11 +20,18 @@ for format in monolithicSparse twoGbMaxExtentSparse; do
   cat > "$src/test.vmx" <<VMX
 guestOS = "debian12-64"
 memsize = "4096"
-numvcpus = "4"
+numvcpus = "2"
 scsi0:0.present = "TRUE"
 scsi0:0.fileName = "Debian disk.vmdk"
 VMX
-  "$cli" migrate "$src" --dry-run
+  plan=$("$cli" migrate "$src" --dry-run --json)
+  grep -Eq '"memory" *: *8192,' <<< "$plan"
+  grep -Eq '"cores" *: *4,' <<< "$plan"
+  grep -Eq '"display" *: *"virtio-vga-gl"' <<< "$plan"
+  [[ ! -e "$root/test-UTM" ]]
+  custom=$("$cli" inspect "$src/test.vmx" --memory 3072 --cores 2 --display vga)
+  grep -Fq 'RAM: 3072 MiB | CPU: 2 | Display: VGA' <<< "$custom"
+  if "$cli" inspect "$src" --display unknown; then echo 'Invalid display accepted' >&2; exit 1; fi
   "$cli" migrate "$src" --convert-only --output "$root/$format-out"
   qemu-img compare -f vmdk -F qcow2 "$src/Debian disk.vmdk" "$root/$format-out/disk-1.qcow2"
   if "$cli" migrate "$src" --convert-only --output "$root/$format-out"; then echo 'Duplicate output was not rejected' >&2; exit 1; fi
