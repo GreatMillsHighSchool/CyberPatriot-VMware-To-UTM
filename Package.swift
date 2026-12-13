@@ -8,8 +8,7 @@ let package = Package(
         .executable(name: "vmware-to-utm", targets: ["VMwareToUTM"])
     ],
     targets: [
-        .target(name: "MigrationCore"),
-        .executableTarget(name: "VMwareToUTM", dependencies: ["MigrationCore"]),
-        .testTarget(name: "MigrationCoreTests", dependencies: ["MigrationCore"])
+        .executableTarget(name: "VMwareToUTM"),
+        .testTarget(name: "VMwareToUTMTests", dependencies: ["VMwareToUTM"]),
     ]
 )

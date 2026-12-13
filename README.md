@@ -45,11 +45,16 @@ Allow space for twice the disks' total virtual capacity plus overhead. The defau
 
 ## Development
 
-Use Swift 6 or later and QEMU. The integration tests generate disposable monolithic and split VMDKs and run without UTM.
+Use Swift 6 or later from Xcode or the Command Line Tools. [mise](https://mise.jdx.dev/) runs the project tasks with the Swift toolchain already selected on your Mac. The integration tests also need QEMU.
 
 ```sh
-swift test
-bash Tests/integration.sh
-swift build -c release
-.build/release/vmware-to-utm --help
+mise run cli help
+mise run cli inspect ~/Downloads/Mint --json
+mise run test
+mise run integration
+mise run build
 ```
+
+`mise run ci` runs the unit tests, converts disposable monolithic and split VMDKs, and builds `.build/release/vmware-to-utm`. It does not contact UTM. Use `mise run lint` to check Swift formatting or `mise run fmt` to apply it.
+
+The CLI builds independently of mise with `swift build -c release`.

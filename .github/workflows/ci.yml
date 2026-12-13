@@ -6,7 +6,5 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: swift --version
-      - run: swift test
-      - run: brew install qemu
-      - run: bash Tests/integration.sh
-      - run: swift build -c release
+      - run: brew install mise qemu
+      - run: mise run ci

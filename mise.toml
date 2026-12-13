@@ -1,0 +1,31 @@
+[tasks.build]
+description = "Build the release CLI in .build/release"
+run = "swift build -c release"
+
+[tasks.cli]
+description = "Run the CLI from this checkout with the supplied arguments"
+run = "swift run vmware-to-utm"
+
+[tasks.test]
+description = "Run unit tests without requiring QEMU or UTM"
+run = "swift test"
+
+[tasks.integration]
+description = "Convert and verify disposable VMDKs with QEMU"
+run = "bash Tests/integration.sh"
+
+[tasks.fmt]
+description = "Format Swift source and tests"
+run = "swift format format -ir Package.swift Sources Tests"
+
+[tasks.lint]
+description = "Check Swift formatting without editing files"
+run = "swift format lint --strict -r Package.swift Sources Tests"
+
+[tasks.ci]
+description = "Run tests and build the release CLI"
+run = [
+    { task = "test" },
+    { task = "integration" },
+    { task = "build" },
+]

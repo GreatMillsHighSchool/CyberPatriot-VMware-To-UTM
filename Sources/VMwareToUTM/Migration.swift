@@ -1,25 +1,25 @@
 import Foundation
 
-public struct Report: Codable, Sendable {
-    public let plan: Plan
-    public var phase: String
-    public var disks: [PreparedDisk] = []
-    public var vmID: String? = nil
-    public var attachedPaths: [String] = []
-    public var error: String? = nil
-    public var bootVerified = false
-    public var createdAt = Date()
-    public var networkEnabled: Bool
+struct Report: Codable, Sendable {
+    let plan: Plan
+    var phase: String
+    var disks: [PreparedDisk] = []
+    var vmID: String? = nil
+    var attachedPaths: [String] = []
+    var error: String? = nil
+    var bootVerified = false
+    var createdAt = Date()
+    var networkEnabled: Bool
 }
-public enum Migration {
-    public static func json<T: Encodable>(_ value: T) throws -> Data {
+enum Migration {
+    static func json<T: Encodable>(_ value: T) throws -> Data {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         encoder.dateEncodingStrategy = .iso8601
         return try encoder.encode(value)
     }
-    public static func log(_ value: String) { FileHandle.standardError.write(Data((value + "\n").utf8)) }
-    public static func execute(plan: Plan, output: URL, qemu: QEMU, convertOnly: Bool, network: Bool, start: Bool)
+    static func log(_ value: String) { FileHandle.standardError.write(Data((value + "\n").utf8)) }
+    static func execute(plan: Plan, output: URL, qemu: QEMU, convertOnly: Bool, network: Bool, start: Bool)
         throws -> Report
     {
         let fm = FileManager.default

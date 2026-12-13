@@ -1,20 +1,20 @@
 import Foundation
 
-public enum UTM {
+enum UTM {
     private static let osascript = URL(fileURLWithPath: "/usr/bin/osascript")
-    public static func run(_ script: String, args: [String] = []) throws -> String {
+    static func run(_ script: String, args: [String] = []) throws -> String {
         #if os(macOS)
             // Script is constant; user strings are passed as argv, never interpolated.
-            return try ProcessRunner.run(osascript, ["-e", script, "--"] + args).stdout.trimmingCharacters(
+            return try ProcessRunner.run(osascript, ["-e", script, "--"] + args).trimmingCharacters(
                 in: .whitespacesAndNewlines)
         #else
             throw MigrationError("UTM provisioning requires macOS. Use --convert-only on other hosts.")
         #endif
     }
-    public static func version() throws -> String {
+    static func version() throws -> String {
         try run("tell application \"UTM\" to get UTM version")
     }
-    public static func requireSupportedVersion(_ version: String) throws {
+    static func requireSupportedVersion(_ version: String) throws {
         let parts = version.split(whereSeparator: { !$0.isNumber }).prefix(3).compactMap { Int($0) }
         guard parts.count == 3, !parts.lexicographicallyPrecedes([5, 0, 9]) else {
             throw MigrationError(
@@ -22,7 +22,7 @@ public enum UTM {
             )
         }
     }
-    public static func ensureNameAvailable(_ name: String) throws {
+    static func ensureNameAvailable(_ name: String) throws {
         _ = try run(
             """
             on run argv
@@ -35,13 +35,13 @@ public enum UTM {
             end run
             """, args: [name])
     }
-    public static func arguments(_ plan: Plan, _ disks: [PreparedDisk], network: Bool) -> [String] {
+    static func arguments(_ plan: Plan, _ disks: [PreparedDisk], network: Bool) -> [String] {
         [
             plan.name, String(plan.memory), String(plan.cores), plan.firmware.rawValue,
             network ? "shared" : "none", plan.display.rawValue,
         ] + disks.flatMap { [$0.path, $0.interface.rawValue] }
     }
-    public static let provisionScript = """
+    static let provisionScript = """
         on resolveDiskFile(diskPath)
             return (diskPath as POSIX file) as alias
         end resolveDiskFile
@@ -123,11 +123,11 @@ public enum UTM {
             end tell
         end run
         """
-    public struct Provisioned: Sendable {
-        public let id: String
-        public let attachedPaths: [String]
+    struct Provisioned: Sendable {
+        let id: String
+        let attachedPaths: [String]
     }
-    public static func provision(_ plan: Plan, disks: [PreparedDisk], network: Bool) throws -> Provisioned {
+    static func provision(_ plan: Plan, disks: [PreparedDisk], network: Bool) throws -> Provisioned {
         let result = try run(provisionScript, args: arguments(plan, disks, network: network))
         let lines = result.components(separatedBy: "\n")
         guard let id = lines.first, UUID(uuidString: id) != nil, lines.count == disks.count + 1 else {
@@ -135,7 +135,7 @@ public enum UTM {
         }
         return Provisioned(id: id, attachedPaths: Array(lines.dropFirst()))
     }
-    public static func start(_ id: String) throws {
+    static func start(_ id: String) throws {
         _ = try run(
             """
             on run argv

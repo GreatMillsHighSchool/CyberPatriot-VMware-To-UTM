@@ -1,54 +1,43 @@
 import Foundation
 
-public struct MigrationError: Error, LocalizedError, Equatable {
-    public let message: String
-    public init(_ message: String) { self.message = message }
-    public var errorDescription: String? { message }
+struct MigrationError: Error, LocalizedError, Equatable {
+    let message: String
+    init(_ message: String) { self.message = message }
+    var errorDescription: String? { message }
 }
-public enum Firmware: String, Codable, Sendable { case bios, efi }
-public enum DiskInterface: String, Codable, Sendable { case ide, scsi, nvme, virtio }
-public enum Display: String, Codable, Sendable {
+enum Firmware: String, Codable, Sendable { case bios, efi }
+enum DiskInterface: String, Codable, Sendable { case ide, scsi, nvme, virtio }
+enum Display: String, Codable, Sendable {
     case accelerated = "virtio-vga-gl"
     case vga = "VGA"
 }
-public struct Disk: Codable, Equatable, Sendable {
-    public let slot: String
-    public let path: String
-    public let interface: DiskInterface
+struct Disk: Codable, Equatable, Sendable {
+    let slot: String
+    let path: String
+    let interface: DiskInterface
 }
-public struct Plan: Codable, Equatable, Sendable {
-    public let vmx: String
-    public let name: String
-    public let guest: String
-    public let memory: Int
-    public let cores: Int
-    public let display: Display
-    public let firmware: Firmware
-    public let disks: [Disk]
-    public let warnings: [String]
+struct Plan: Codable, Equatable, Sendable {
+    let vmx: String
+    let name: String
+    let guest: String
+    let memory: Int
+    let cores: Int
+    let display: Display
+    let firmware: Firmware
+    let disks: [Disk]
+    let warnings: [String]
 }
-public struct Overrides: Sendable {
-    public var name: String?
-    public var memory: Int
-    public var cores: Int
-    public var display: Display
-    public var firmware: Firmware?
-    public var diskInterface: DiskInterface?
+struct Overrides: Sendable {
+    var name: String?
+    var memory = 8192
+    var cores = 4
+    var display = Display.accelerated
+    var firmware: Firmware?
+    var diskInterface: DiskInterface?
+}
 
-    public init(
-        name: String? = nil, memory: Int = 8192, cores: Int = 4, display: Display = .accelerated,
-        firmware: Firmware? = nil, diskInterface: DiskInterface? = nil
-    ) {
-        self.name = name
-        self.memory = memory
-        self.cores = cores
-        self.display = display
-        self.firmware = firmware
-        self.diskInterface = diskInterface
-    }
-}
-public enum VMware {
-    public static func parse(_ text: String) throws -> [String: String] {
+enum VMware {
+    static func parse(_ text: String) throws -> [String: String] {
         var result: [String: String] = [:]
         for raw in text.split(whereSeparator: \.isNewline) {
             let line = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -87,7 +76,7 @@ public enum VMware {
         }
         return result
     }
-    public static func locate(_ input: URL) throws -> URL {
+    static func locate(_ input: URL) throws -> URL {
         let fm = FileManager.default
         var isDir: ObjCBool = false
         guard fm.fileExists(atPath: input.path, isDirectory: &isDir) else {
@@ -107,7 +96,7 @@ public enum VMware {
         }
         return file.standardizedFileURL.resolvingSymlinksInPath()
     }
-    public static func checkOffline(_ folder: URL) throws {
+    static func checkOffline(_ folder: URL) throws {
         let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
         if let lock = files.first(where: {
             $0.pathExtension.lowercased() == "lck" || $0.pathExtension.lowercased() == "vmss"
@@ -117,13 +106,13 @@ public enum VMware {
             )
         }
     }
-    public static func plan(_ vmx: URL, overrides: Overrides = .init()) throws -> Plan {
+    static func plan(_ vmx: URL, overrides: Overrides = .init()) throws -> Plan {
         let folder = vmx.deletingLastPathComponent()
         try checkOffline(folder)
         let settings = try parse(String(contentsOf: vmx, encoding: .utf8))
         return try makePlan(settings, vmx: vmx, overrides: overrides)
     }
-    public static func makePlan(_ s: [String: String], vmx: URL, overrides o: Overrides = .init()) throws -> Plan {
+    static func makePlan(_ s: [String: String], vmx: URL, overrides o: Overrides = .init()) throws -> Plan {
         var warnings: [String] = []
         let guest = s["guestos"] ?? "unknown"
         let g = guest.lowercased()
@@ -134,7 +123,7 @@ public enum VMware {
             ].contains(where: { g.contains($0) })
         else {
             throw MigrationError(
-                "Initial release supports explicitly identified x86_64 Linux guests only (guestOS: \(guest)).")
+                "Expected an x86_64 Linux guest (guestOS: \(guest)).")
         }
         if s.keys.contains(where: {
             $0.hasPrefix("encryption.") || $0.hasPrefix("vtpm.") || $0 == "managedvm.autoaddvtpm"
@@ -203,7 +192,7 @@ public enum VMware {
         guard Set(disks.map(\.path)).count == disks.count else {
             throw MigrationError("Duplicate disk references are not supported.")
         }
-        guard disks.count <= 4 else { throw MigrationError("Initial release supports up to four disks.") }
+        guard disks.count <= 4 else { throw MigrationError("Up to four disks are supported.") }
         if disks.count > 1 {
             warnings.append(
                 "Multiple disks: VMX slot order is preserved within controller families; verify guest boot order and mounts manually."

@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import MigrationCore
+@testable import VMwareToUTM
 
 private func fixture(_ body: (URL) throws -> Void) throws {
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -143,7 +143,7 @@ private let base = """
 @Test func commandCapture() throws {
     let echo = try #require(ProcessRunner.find("echo"))
     let result = try ProcessRunner.run(echo, ["literal $(not a command)"])
-    #expect(result.stdout == "literal $(not a command)\n")
+    #expect(result == "literal $(not a command)\n")
 }
 @Test func qemuInfoDecode() throws {
     let info = try JSONDecoder().decode(
@@ -241,4 +241,40 @@ private func fakeQEMU(_ dir: URL, mismatch: Bool = false, badCompare: Bool = fal
     #expect(!script.contains("count of drives of cfg"))
     #expect(!script.contains("count of displays of cfg"))
     #expect(!script.contains("count of network interfaces of cfg"))
+}
+
+@Test func largeCommandOutputKeepsDiagnosticsSeparate() throws {
+    let shell = URL(fileURLWithPath: "/bin/sh")
+    let result = try ProcessRunner.run(
+        shell,
+        [
+            "-c", "head -c 262144 /dev/zero >&2; head -c 262144 /dev/zero; printf done",
+        ])
+    #expect(result.utf8.count == 262148)
+    #expect(result.hasSuffix("done"))
+}
+
+@Test func commandFailureIncludesDiagnostics() throws {
+    let shell = URL(fileURLWithPath: "/bin/sh")
+    #expect(throws: MigrationError("sh exited 7: disk unavailable")) {
+        try ProcessRunner.run(shell, ["-c", "printf partial; printf 'disk unavailable' >&2; exit 7"])
+    }
+}
+
+@Test func cliKeepsSpacedArgumentsAndOverrides() throws {
+    let args = ["Mint VM", "--name", "Mint imported", "--memory", "3072", "--cores", "2", "--display", "vga"]
+    let options = try Options(args[...], inspecting: false)
+    #expect(options.source.lastPathComponent == "Mint VM")
+    #expect(options.settings.name == "Mint imported")
+    #expect(options.settings.memory == 3072)
+    #expect(options.settings.cores == 2)
+    #expect(options.settings.display == .vga)
+}
+
+@Test func cliRejectsConflictingMigrationOptions() {
+    for flag in ["--convert-only", "--dry-run"] {
+        #expect(throws: MigrationError.self) {
+            try Options(["Mint", "--start", flag], inspecting: false)
+        }
+    }
 }

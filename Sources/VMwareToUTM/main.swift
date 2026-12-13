@@ -1,7 +1,6 @@
 import Foundation
-import MigrationCore
 
-let version = "4.0.0"
+let version = "4.0.1"
 let help = """
     vmware-to-utm \(version) — import a powered-off x86_64 Linux VM into UTM
 
@@ -118,7 +117,7 @@ func runCLI() throws {
     case "doctor":
         guard args.count == 1 else { throw MigrationError("doctor takes no arguments") }
         let qemu = try QEMU.discover()
-        print(try ProcessRunner.run(qemu.executable, ["--version"]).stdout)
+        print(try ProcessRunner.run(qemu.executable, ["--version"]))
         let installed = try UTM.version()
         print("UTM: \(installed)")
         try UTM.requireSupportedVersion(installed)
